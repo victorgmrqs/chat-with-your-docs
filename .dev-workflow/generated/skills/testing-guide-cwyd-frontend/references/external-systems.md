@@ -26,5 +26,5 @@ afterAll(() => server.close())
 - Per-test overrides with `server.use(...)` are reset after each test.
 
 ## Backend in E2E
-- The stack is the evaluator's stack: same images, same nginx proxy. Base URL comes from env
+- The stack is the one users run: same images, same nginx proxy. Base URL comes from env
   (`http://localhost:8080` locally; `host.docker.internal:8080` from the dev container).

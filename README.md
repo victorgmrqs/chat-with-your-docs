@@ -239,7 +239,7 @@ Setup and the full span list: [docs/operations.md](docs/operations.md#tracing).
   the TypeScript types and the test mocks are generated from it, and CI fails when either is stale.
 - **Docker Compose as the validation path.** One command starts everything, and it uses the same
   images CI scans and publishes.
-- **mypy strict over ty.** ty is faster but young; for an evaluated deliverable I preferred the
+- **mypy strict over ty.** ty is faster but young; for a codebase others will read and run I preferred the
   mature checker.
 
 ## Engineering standards

@@ -1,6 +1,6 @@
-# CWYD-8 — submission review
+# CWYD-8 — README review
 
-## submission_review_success (2026-11-24)
+## readme_review_success (2026-11-24)
 
 Fresh clone of the public repository, following the README's Quick setup word for word. The
 setup commands are the same on `development` and on the CWYD-8 branch.
@@ -58,7 +58,7 @@ the case the smoke test proves above.
   `docs/operations.md` needs a login on a private site; it is traceability, not required reading.
 - Repository `victorgmrqs/chat-with-your-docs`: public, default branch `main`. GHCR images
   `backend` and `frontend`: anonymous pull token 200.
-- The README the evaluator sees is the one on `main`, so this card reaches them only after the
+- The README readers see is the one on `main`, so this card reaches them only after the
   `development` → `main` release.
 
 ## Content moved without loss
