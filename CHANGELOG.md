@@ -89,6 +89,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- Frontend dev dependencies moved past new advisories: `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m,
+  GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), `minimatch` 11.0.11 (GHSA-3924-r96c-gp9w) and
+  `shadcn` 4.24.1, which drops the nested `minimatch` 10.2.6 (GHSA-c859-jr93-m5j4); the accepted
+  GHSA-g3hv-75wg-m249 exception is removed because the package it covered is gone
+  ([CWYD-46](https://goncalvesmarques.atlassian.net/browse/CWYD-46)).
 - Every web server response, errors included, carries `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: strict-origin-when-cross-origin` and `X-Frame-Options: DENY`; the app also
   gets a same-origin `Content-Security-Policy`, while `/api/` responses (JSON, Swagger UI) do not.
