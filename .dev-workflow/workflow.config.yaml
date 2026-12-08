@@ -99,7 +99,7 @@ documentation_policy:
     source_of_truth: repository
     paths: [README.md, docs/]
   functional:
-    source_of_truth: repository   # Confluence disabled: the evaluator only sees the GitHub repo
+    source_of_truth: repository   # Confluence disabled: readers only see the GitHub repo
 
 evidence:
   type: http                     # .http files run by a human against `docker compose up`

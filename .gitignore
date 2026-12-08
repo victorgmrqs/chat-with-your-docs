@@ -8,7 +8,7 @@ task-brief.yaml
 .env*
 !.env.example
 
-# Local working notes (course-derived material, decision log, challenge copy) — never published
+# Local working notes (course-derived material, decision log) — never published
 _docs/
 
 # Playwright CLI artifacts (may contain auth state/tokens)

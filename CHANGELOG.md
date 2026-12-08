@@ -70,7 +70,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The README is now the submission document: setup, architecture diagram, productionization,
+- Project docs and agent context describe the product only, without the context it started in;
+  the CWYD-8 evidence note is now `docs/evidence/CWYD-8-readme-review.md`
+  ([CWYD-32](https://goncalvesmarques.atlassian.net/browse/CWYD-32)).
+- The README is now the project overview: setup, architecture diagram, productionization,
   RAG/LLM choices, key decisions, engineering standards, AI tool usage, next steps and
   screenshots. The operational reference moved unchanged to `docs/operations.md` and
   `docs/development.md`, and the RAG quality table reflects the latest evaluation run

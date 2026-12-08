@@ -7,7 +7,7 @@
 
 Upload documents (.pdf, .md, .txt), ask questions in natural language and get answers
 grounded in those documents with verifiable citations, or an explicit "not enough
-evidence". Take-home challenge for NewPage Solutions (AI Forward Deployed Engineer).
+evidence".
 Architecture: React SPA → FastAPI → PostgreSQL + pgvector, LLMs behind ports/adapters.
 
 ## Stack
@@ -68,7 +68,6 @@ docker compose up --build --wait   # full stack: web :8080, API :8000, db :5432
 ## Documentation (read on demand)
 
 - Working guide and decision log (local, untracked): `_docs/playbook.md`, `_docs/decision-log.md`
-- Challenge statement: `_docs/challenge.md`
 - Design handoff: `_docs/design/` (PNGs win over `.dc.html` on divergence)
 - Operations reference: `docs/operations.md` · development and CI: `docs/development.md`
 - RAG eval reports: `docs/eval/` · HTTP evidence: `docs/http/`
