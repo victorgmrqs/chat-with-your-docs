@@ -4,6 +4,7 @@
 // no_extractable_text; one containing "flaky" fails with indexing_failed and one containing
 // "misconfigured" with provider_misconfigured on its first upload (both retryable, DOM-04).
 // "huge" fails with too_many_pages and "slow" with parse_timeout (permanent, DOM-28).
+// A file with "locked" in its name cannot be deleted: DELETE answers 503.
 import type { DocumentResponse } from '@/api/client'
 
 import { documentResponse, extensionOf, MESSAGES } from './data'
@@ -66,6 +67,15 @@ export const mockDb = {
     for (const document of documents) {
       stored.unshift({ document, finishesAt: Date.now() + this.indexingMs, outcome: 'ready' })
     }
+  },
+
+  /** DELETE /documents/{id} semantics (DOM-30): any status; a file named "locked" refuses (demo). */
+  remove(id: string): 'removed' | 'locked' | 'not_found' {
+    const entry = stored.find((item) => item.document.id === id)
+    if (!entry) return 'not_found'
+    if (entry.document.filename.includes('locked')) return 'locked'
+    stored = stored.filter((item) => item !== entry)
+    return 'removed'
   },
 
   /** True the first time a question is seen, so a retry of the same question succeeds. */

@@ -12,7 +12,10 @@
   embedding column dimension, 503 otherwise). Routes have no `/api` prefix; nginx and the
   Vite proxy strip it.
 - Documents (CWYD-3): `POST /documents` (202 + `BackgroundTasks` indexing, 200 on duplicate),
-  `GET /documents`, `GET /documents/{id}`. Use cases in `app/application/ingestion.py`
+  `GET /documents`, `GET /documents/{id}`, `DELETE /documents/{id}` (CWYD-33, DOM-30: 204, the
+  document and its chunks leave in one statement, the chunks by `ON DELETE CASCADE`; the
+  DELETE locks the row, so a job storing chunks never races it, and a job that lost its document
+  ends quietly). Use cases in `app/application/ingestion.py`
   (`IngestionService`), ports in `app/application/ports.py`, rules DOM-01..06 in
   `docs/domain-context.md`. Interrupted `indexing` documents are failed in the lifespan.
   Hardening (CWYD-16, DOM-25..26): `check_embedding_dimensions` compares the setting with the

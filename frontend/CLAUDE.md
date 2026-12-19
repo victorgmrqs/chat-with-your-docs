@@ -12,9 +12,9 @@
   `src/api/schema.d.ts`, generated from `openapi.json` (both committed). After a backend API
   change: `cd backend && uv run python -m scripts.export_openapi`, then `npm run api:types`.
   `unwrap()` returns the data or throws `ApiError` (`status`, the backend `detail` as message;
-  `transient` for network/5xx, DOM-18). `openapi-typescript` declares a TS 5 peer; the
+  `transient` for network/5xx, DOM-18); `unwrapEmpty()` is the same for a 204. `openapi-typescript` declares a TS 5 peer; the
   `overrides` entry in `package.json` runs it on the project's TS 6.
-- Server state lives in `src/hooks/`: `useDocuments` (list + polling, DOM-19), `useUpload`
+- Server state lives in `src/hooks/`: `useDocuments` (list + polling + `remove`, DOM-19/30), `useUpload`
   (multipart, rejections, files kept for retry), `useChat` (turns, retry, DOM-18). `App.tsx`
   composes them with the components; API → view mapping is in `src/lib/{documents,chat}.ts`.
 - MSW (`src/mocks/`): typed payload builders (`data.ts`), an in-memory backend (`db.ts`,

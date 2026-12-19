@@ -49,16 +49,29 @@ function isDomainError(body: unknown): body is DomainErrorResponse {
 export async function unwrap<T>(
   call: Promise<{ data?: T; error?: unknown; response: Response }>,
 ): Promise<T> {
-  let result: Awaited<typeof call>
+  const { data, error, response } = await settle(call)
+  if (response.ok && data !== undefined) return data
+  throw failure(error, response)
+}
+
+/** `unwrap` for an answer without a body (`204 No Content`): resolves once the request succeeded. */
+export async function unwrapEmpty(
+  call: Promise<{ error?: unknown; response: Response }>,
+): Promise<void> {
+  const { error, response } = await settle(call)
+  if (!response.ok) throw failure(error, response)
+}
+
+async function settle<R>(call: Promise<R>): Promise<R> {
   try {
-    result = await call
+    return await call
   } catch {
     throw new ApiError(null, NETWORK_MESSAGE)
   }
-  const { data, error, response } = result
-  if (response.ok && data !== undefined) return data
-  if (isDomainError(error)) throw new ApiError(response.status, error.detail)
-  throw new ApiError(response.status, UNEXPECTED_MESSAGE)
+}
+
+function failure(error: unknown, response: Response): ApiError {
+  return new ApiError(response.status, isDomainError(error) ? error.detail : UNEXPECTED_MESSAGE)
 }
 
 /** What to tell the user about any failure: an ApiError's message, never raw exception text. */

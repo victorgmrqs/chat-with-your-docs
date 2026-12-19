@@ -23,7 +23,7 @@ function latestCitations(turns: readonly ChatTurn[]): Record<string, number[]> |
 
 /** `pollIntervalMs` overrides the DOM-19 polling interval (tests). */
 function App({ pollIntervalMs }: { pollIntervalMs?: number }) {
-  const { documents, listState, loadError, refresh, upsert } = useDocuments(pollIntervalMs)
+  const { documents, listState, loadError, refresh, upsert, remove } = useDocuments(pollIntervalMs)
   const { upload, rejection, fileFor } = useUpload(upsert)
   const { turns, isLoading, ask, retry } = useChat()
   const fileInput = useRef<HTMLInputElement>(null)
@@ -58,8 +58,8 @@ function App({ pollIntervalMs }: { pollIntervalMs?: number }) {
           uploadRejection={rejection}
           onUpload={pickFiles}
           onRetry={retryDocument}
+          onDelete={(document) => remove(document.id)}
           listState={listState}
-          // No onRemove: the API has no delete endpoint yet.
         />
       }
     >

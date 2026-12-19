@@ -95,10 +95,14 @@ class PostgresDocumentRepository:
             _documents.c.sha256 == document.sha256,
         )
         async with database_connection(self._engine, transaction=True) as connection:
-            inserted = (await connection.execute(insert)).mappings().one_or_none()
-            if inserted is not None:
-                return _to_document(inserted), True
-            return _to_document((await connection.execute(existing)).mappings().one()), False
+            while True:
+                inserted = (await connection.execute(insert)).mappings().one_or_none()
+                if inserted is not None:
+                    return _to_document(inserted), True
+                row = (await connection.execute(existing)).mappings().one_or_none()
+                if row is not None:
+                    return _to_document(row), False
+                # DOM-30: the duplicate was deleted between the two statements; insert again.
 
     async def get(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> Document | None:
         """DOM-06: another owner's document is indistinguishable from a missing one."""
@@ -120,6 +124,22 @@ class PostgresDocumentRepository:
         async with database_connection(self._engine) as connection:
             rows = (await connection.execute(query)).mappings().all()
         return [_to_document(row) for row in rows]
+
+    async def delete(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+        """DOM-30: the document and its chunks leave in one statement (DOM-06: owner-scoped).
+
+        `chunks.document_id` is `ON DELETE CASCADE`, so the chunks go with their document. The
+        DELETE locks the row, which orders it against a job storing chunks
+        (`store_chunks_and_mark_ready`): a job that loses the race finds no `indexing` row and
+        raises `DocumentNotIndexing` (DOM-02).
+        """
+        statement = (
+            delete(_documents)
+            .where(_documents.c.id == document_id, _documents.c.owner_id == owner_id)
+            .returning(_documents.c.id)
+        )
+        async with database_connection(self._engine, transaction=True) as connection:
+            return (await connection.execute(statement)).first() is not None
 
     async def mark_indexing(self, document_id: uuid.UUID) -> Document | None:
         """DOM-04 retry: only a retryable failure goes back to `indexing` (cleared reason).

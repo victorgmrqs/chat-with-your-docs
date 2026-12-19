@@ -67,6 +67,10 @@ All notable changes to this project are documented here. The format follows
   NetworkPolicies), with the runbook in `docs/deploy/homelab.md` (verification and rollback) and
   `scripts/smoke.sh`, an end-to-end smoke test for any base URL
   ([CWYD-7](https://goncalvesmarques.atlassian.net/browse/CWYD-7)).
+- Delete a document from the sidebar, after a confirmation: `DELETE /documents/{id}` removes it
+  and its chunks in one transaction, so it is no longer retrieved or cited; a document still
+  indexing can be deleted and its job stops without bringing it back
+  ([CWYD-33](https://goncalvesmarques.atlassian.net/browse/CWYD-33)).
 
 ### Changed
 

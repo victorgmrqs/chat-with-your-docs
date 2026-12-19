@@ -6,6 +6,12 @@ import { ACCEPTED_EXTENSIONS } from '@/lib/documents'
 import { domainError, extensionOf, MESSAGES } from '../data'
 import { mockDb } from '../db'
 
+const databaseUnavailable = () =>
+  HttpResponse.json<DomainErrorResponse>(
+    domainError('database_unavailable', MESSAGES.databaseUnavailable),
+    { status: 503 },
+  )
+
 const emptyFile = () =>
   HttpResponse.json<DomainErrorResponse>(domainError('empty_file', MESSAGES.emptyFile), { status: 400 })
 
@@ -31,6 +37,19 @@ export const documentHandlers = [
       return HttpResponse.json(document, { status: queued ? 202 : 200 })
     },
   ),
+
+  http.delete<{ id: string }, never, DomainErrorResponse | null>('/api/documents/:id', ({ params }) => {
+    switch (mockDb.remove(params.id)) {
+      case 'removed':
+        return new HttpResponse(null, { status: 204 })
+      case 'locked':
+        return databaseUnavailable()
+      case 'not_found':
+        return HttpResponse.json(domainError('document_not_found', MESSAGES.documentNotFound), {
+          status: 404,
+        })
+    }
+  }),
 ]
 
 /**
@@ -41,6 +60,14 @@ export const documentHandlers = [
 export const documentsUnavailable = ({ once = false } = {}) =>
   http.get<never, never, DomainErrorResponse>(
     '/api/documents',
-    () => HttpResponse.json(domainError('database_unavailable', 'Database unavailable.'), { status: 503 }),
+    databaseUnavailable,
+    { once },
+  )
+
+/** Override for tests: DELETE /documents/{id} fails with 503 (database unavailable). */
+export const deleteUnavailable = ({ once = false } = {}) =>
+  http.delete<never, never, DomainErrorResponse>(
+    '/api/documents/:id',
+    databaseUnavailable,
     { once },
   )

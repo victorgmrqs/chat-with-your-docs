@@ -12,7 +12,7 @@ import {
   passageResponse,
 } from '@/mocks/data'
 import { mockDb } from '@/mocks/db'
-import { documentsUnavailable } from '@/mocks/handlers/documents'
+import { deleteUnavailable, documentsUnavailable } from '@/mocks/handlers/documents'
 import { server } from '@/mocks/server'
 
 import App from './App'
@@ -308,5 +308,58 @@ describe('App', () => {
 
     expect(await screen.findByText('No documents yet')).toBeInTheDocument()
     expect(screen.queryByText("Couldn't load your documents")).not.toBeInTheDocument()
+  })
+})
+
+describe('App deleting documents (DOM-30)', () => {
+  const deleteButton = (filename: string) => screen.getByRole('button', { name: `Delete ${filename}` })
+
+  it('deletes a document after the confirmation and stops asking when none is ready', async () => {
+    const { user, sidebar, input, send, document } = await setupWithReadyDocument()
+
+    await user.click(deleteButton(document.filename))
+    expect(mockDb.list()).toHaveLength(1) // nothing is deleted before the confirmation
+    await user.click(within(sidebar()).getByRole('button', { name: 'Delete' }))
+
+    expect(await within(sidebar()).findByText('No documents yet')).toBeInTheDocument()
+    expect(mockDb.list()).toEqual([])
+    expect(input()).toBeDisabled() // DOM-17: no Ready document left
+    expect(send()).toBeDisabled()
+  })
+
+  it('does not delete when the confirmation is cancelled', async () => {
+    const { user, sidebar, document } = await setupWithReadyDocument()
+
+    await user.click(deleteButton(document.filename))
+    await user.click(within(sidebar()).getByRole('button', { name: 'Cancel' }))
+
+    expect(within(sidebar()).getByText(document.filename)).toBeInTheDocument()
+    expect(mockDb.list()).toHaveLength(1)
+  })
+
+  it('keeps the row and shows the backend message when the deletion fails', async () => {
+    const { user, sidebar, document } = await setupWithReadyDocument(deleteUnavailable())
+
+    await user.click(deleteButton(document.filename))
+    await user.click(within(sidebar()).getByRole('button', { name: 'Delete' }))
+
+    expect(await within(sidebar()).findByRole('alert')).toHaveTextContent('Database unavailable.')
+    expect(within(sidebar()).getByText(document.filename)).toBeInTheDocument()
+    expect(mockDb.list()).toHaveLength(1)
+  })
+
+  it('keeps earlier answers in the thread; only the sidebar mark goes away', async () => {
+    const { user, sidebar, ask, document } = await setupWithReadyDocument()
+    await ask('What is the policy?')
+    const answer = await screen.findByRole('article', { name: 'Answer' })
+    expect(within(sidebar()).getByText(/Cited as source/)).toBeInTheDocument()
+
+    await user.click(deleteButton(document.filename))
+    await user.click(within(sidebar()).getByRole('button', { name: 'Delete' }))
+    await within(sidebar()).findByText('No documents yet')
+
+    expect(answer).toBeInTheDocument()
+    expect(within(answer).getByText(document.filename)).toBeInTheDocument()
+    expect(within(sidebar()).queryByText(/Cited as source/)).not.toBeInTheDocument()
   })
 })

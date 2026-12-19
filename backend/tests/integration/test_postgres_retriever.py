@@ -153,3 +153,35 @@ async def test_has_ready_documents(
     await _ready_document(repository, FakeEmbeddings(EMBEDDING_DIMENSIONS), [LIMIT], owner_id=owner)
 
     assert await retriever.has_ready_documents(owner) is True
+
+
+async def test_hybrid_search_never_returns_a_deleted_document(
+    repository: PostgresDocumentRepository, retriever: PostgresRetriever
+) -> None:
+    """DOM-30: after the delete the document's chunks are neither retrieved nor citable."""
+    embeddings = FakeEmbeddings(EMBEDDING_DIMENSIONS)
+    owner = uuid.uuid4()
+    doomed = await _ready_document(repository, embeddings, [LIMIT], owner_id=owner)
+    kept = await _ready_document(repository, embeddings, [OFFICE], owner_id=owner)
+    [query_vector] = await _vectors(embeddings, ["US$ 250"])
+    before = await retriever.search(owner, "US$ 250", query_vector, candidates=20, limit=6)
+    assert {r.document_id for r in before} == {doomed.id, kept.id}
+
+    await repository.delete(owner, doomed.id)
+
+    after = await retriever.search(owner, "US$ 250", query_vector, candidates=20, limit=6)
+    assert {r.document_id for r in after} == {kept.id}
+    assert LIMIT not in [r.text for r in after]
+
+
+async def test_has_ready_documents_is_false_after_deleting_the_last_one(
+    repository: PostgresDocumentRepository, retriever: PostgresRetriever
+) -> None:
+    embeddings = FakeEmbeddings(EMBEDDING_DIMENSIONS)
+    owner = uuid.uuid4()
+    document = await _ready_document(repository, embeddings, [LIMIT], owner_id=owner)
+    assert await retriever.has_ready_documents(owner) is True
+
+    await repository.delete(owner, document.id)
+
+    assert await retriever.has_ready_documents(owner) is False
