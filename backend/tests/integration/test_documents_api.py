@@ -340,6 +340,85 @@ def test_document_ingestion_unknown_document(documents_client_for: ClientFactory
     assert response.json()["code"] == "document_not_found"
 
 
+def test_document_delete_removes_the_document_and_its_chunks(
+    documents_client_for: ClientFactory, postgres: PostgresContainer
+) -> None:
+    client = documents_client_for()
+    kept = _upload(client, "office-handbook.txt").json()
+    doomed = _upload(client, "expense-policy.pdf").json()
+    assert _stored_chunks(postgres, doomed["id"]) != []
+
+    response = client.delete(f"/documents/{doomed['id']}")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert client.get(f"/documents/{doomed['id']}").status_code == 404
+    assert [d["id"] for d in client.get("/documents").json()] == [kept["id"]]
+    assert _stored_chunks(postgres, doomed["id"]) == []
+    assert _stored_chunks(postgres, kept["id"]) != []
+
+
+def test_document_delete_unknown_document(documents_client_for: ClientFactory) -> None:
+    response = documents_client_for().delete(f"/documents/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "document_not_found"
+
+
+def test_document_delete_twice_is_not_found_the_second_time(
+    documents_client_for: ClientFactory,
+) -> None:
+    client = documents_client_for()
+    document = _upload(client, "office-handbook.txt").json()
+    client.delete(f"/documents/{document['id']}")
+
+    response = client.delete(f"/documents/{document['id']}")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "document_not_found"
+
+
+def test_document_delete_of_another_owner_is_not_found_and_changes_nothing(
+    documents_client_for: ClientFactory, postgres: PostgresContainer
+) -> None:
+    mine = documents_client_for()
+    document = _upload(mine, "office-handbook.txt").json()
+    theirs = documents_client_for(default_owner_id=uuid.uuid4())
+
+    response = theirs.delete(f"/documents/{document['id']}")
+    unknown = theirs.delete(f"/documents/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "document_not_found"
+    # Indistinguishable from an id that does not exist (DOM-06, DOM-30).
+    assert response.json()["detail"] == unknown.json()["detail"]
+    assert mine.get(f"/documents/{document['id']}").json()["status"] == "ready"
+    assert _stored_chunks(postgres, document["id"]) != []
+
+
+def test_document_delete_of_a_failed_document(documents_client_for: ClientFactory) -> None:
+    client = documents_client_for()
+    document = _upload(client, "scanned-notice.pdf").json()
+    assert client.get(f"/documents/{document['id']}").json()["status"] == "failed"
+
+    assert client.delete(f"/documents/{document['id']}").status_code == 204
+    assert client.get("/documents").json() == []
+
+
+def test_document_delete_then_upload_the_same_file_indexes_it_again(
+    documents_client_for: ClientFactory,
+) -> None:
+    client = documents_client_for()
+    first = _upload(client, "office-handbook.txt").json()
+    client.delete(f"/documents/{first['id']}")
+
+    again = _upload(client, "office-handbook.txt")
+
+    assert again.status_code == 202  # a new document, not the duplicate of DOM-04
+    assert again.json()["id"] != first["id"]
+    assert client.get(f"/documents/{again.json()['id']}").json()["status"] == "ready"
+
+
 def test_documents_api_database_unavailable(unreachable_settings: Settings) -> None:
     app = create_app(unreachable_settings, FakeEmbeddings(EMBEDDING_DIMENSIONS))
 

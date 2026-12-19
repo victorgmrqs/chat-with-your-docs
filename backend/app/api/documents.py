@@ -104,3 +104,19 @@ async def get_document(
     """Status of one document (poll after upload until `ready` or `failed`)."""
     document = await container.ingestion.get(container.settings.default_owner_id, document_id)
     return DocumentResponse.from_domain(document)
+
+
+@router.delete(
+    "/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        status.HTTP_404_NOT_FOUND: error_response("`document_not_found`"),
+        **DATABASE_UNAVAILABLE,
+    },
+)
+async def delete_document(
+    document_id: uuid.UUID,
+    container: Annotated[Container, Depends(get_container)],
+) -> None:
+    """Delete a document and its chunks, whatever its status (DOM-30)."""
+    await container.ingestion.delete(container.settings.default_owner_id, document_id)

@@ -5,7 +5,7 @@ import hashlib
 import math
 import re
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from html import unescape
 from typing import Any
@@ -54,6 +54,20 @@ class FakeEmbeddings:
     def _vector(self, text: str) -> list[float]:
         seed = hashlib.sha256(text.encode()).digest()
         return [seed[i % len(seed)] / 255 for i in range(self.dimensions)]
+
+
+class DeletingEmbeddings(FakeEmbeddings):
+    """Runs `on_embed`, when set, while the embeddings are being computed: the user deletes the
+    document mid-indexing (DOM-30). The vectors still come back, as a provider's would."""
+
+    def __init__(self, dimensions: int) -> None:
+        super().__init__(dimensions)
+        self.on_embed: Callable[[], Awaitable[object]] | None = None
+
+    async def embed_documents(self, texts: Sequence[str]) -> Generation[list[list[float]]]:
+        if self.on_embed is not None:
+            await self.on_embed()
+        return await super().embed_documents(texts)
 
 
 class FailingEmbeddings:
@@ -125,15 +139,27 @@ class InMemoryDocumentRepository:
             return None
         return self._set(document_id, status=DocumentStatus.INDEXING, failure_reason=None)
 
+    async def delete(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+        """DOM-30: the owner's document and its chunks; False for an unknown or foreign id."""
+        document = self.documents.get(document_id)
+        if document is None or document.owner_id != owner_id:
+            return False
+        del self.documents[document_id]
+        self.chunks.pop(document_id, None)
+        return True
+
     async def mark_failed(self, document_id: uuid.UUID, reason: FailureReason) -> None:
-        if self.documents[document_id].status is DocumentStatus.INDEXING:
+        document = self.documents.get(document_id)
+        if document is not None and document.status is DocumentStatus.INDEXING:
             self._set(document_id, status=DocumentStatus.FAILED, failure_reason=reason)
 
     async def store_chunks_and_mark_ready(
         self, document_id: uuid.UUID, chunks: Sequence[Chunk], embeddings: Sequence[list[float]]
     ) -> None:
         list(zip(chunks, embeddings, strict=True))  # same length check as the adapter
-        if self.documents[document_id].status is not DocumentStatus.INDEXING:
+        document = self.documents.get(document_id)
+        # A deleted document (DOM-30) is as "not indexing" as a Ready one: nothing is stored.
+        if document is None or document.status is not DocumentStatus.INDEXING:
             raise DocumentNotIndexing(str(document_id))
         self.chunks[document_id] = list(chunks)
         self._set(document_id, status=DocumentStatus.READY, chunk_count=len(chunks))

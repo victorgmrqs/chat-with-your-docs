@@ -1,4 +1,6 @@
-import { File } from 'lucide-react'
+import { File, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+
 
 import { BrandMark } from '@/components/BrandMark'
 import { Eyebrow } from '@/components/Eyebrow'
@@ -32,7 +34,12 @@ interface DocumentSidebarProps {
   uploadRejection?: UploadRejection | null
   onUpload?: () => void
   onRetry?: (document: DocumentItem) => void
-  onRemove?: (document: DocumentItem) => void
+  /**
+   * Asks the owner to confirm inside the row, then calls this. The row stays until the parent
+   * drops it from `documents` (DOM-30). Resolves `null` once deleted, or the message to show
+   * in the row when it failed.
+   */
+  onDelete?: (document: DocumentItem) => Promise<string | null>
   /**
    * `loading` until the first fetch answers, `unavailable` when it failed. Neither shows
    * "No documents yet" or counters: the collection is unknown, not empty (DOM-19).
@@ -47,7 +54,7 @@ export function DocumentSidebar({
   uploadRejection,
   onUpload,
   onRetry,
-  onRemove,
+  onDelete,
   listState = 'loaded',
   className,
 }: DocumentSidebarProps) {
@@ -95,7 +102,7 @@ export function DocumentSidebar({
         citations={citations}
         onUpload={onUpload}
         onRetry={onRetry}
-        onRemove={onRemove}
+        onDelete={onDelete}
       />
 
       <div className="mt-auto flex flex-col gap-2 text-caption text-muted-foreground">
@@ -124,9 +131,9 @@ function DocumentListBody({
   citations,
   onUpload,
   onRetry,
-  onRemove,
+  onDelete,
 }: Required<Pick<DocumentSidebarProps, 'listState'>> &
-  Pick<DocumentSidebarProps, 'documents' | 'citations' | 'onUpload' | 'onRetry' | 'onRemove'>) {
+  Pick<DocumentSidebarProps, 'documents' | 'citations' | 'onUpload' | 'onRetry' | 'onDelete'>) {
   if (listState === 'loading') {
     return (
       <div aria-busy="true" aria-label="Loading documents" className="flex flex-col gap-2">
@@ -159,7 +166,7 @@ function DocumentListBody({
           citedAs={citations?.[document.id]}
           onUpload={onUpload}
           onRetry={onRetry}
-          onRemove={onRemove}
+          onDelete={onDelete}
         />
       ))}
     </ul>
@@ -171,12 +178,14 @@ interface DocumentRowProps {
   citedAs?: number[]
   onUpload?: () => void
   onRetry?: (document: DocumentItem) => void
-  onRemove?: (document: DocumentItem) => void
+  onDelete?: (document: DocumentItem) => Promise<string | null>
 }
 
-export function DocumentRow({ document, citedAs, onUpload, onRetry, onRemove }: DocumentRowProps) {
+export function DocumentRow({ document, citedAs, onUpload, onRetry, onDelete }: DocumentRowProps) {
   const failed = document.status === 'failed'
   const cited = citedAs !== undefined && citedAs.length > 0
+  const { confirming, pending, error, trigger, cancelButton, ask, cancel, confirm } =
+    useDeletion(document, onDelete)
   // Transient failures retry by uploading the same file again; permanent ones need another file.
   const fixAction = document.canRetry
     ? onRetry && { label: 'Retry', run: () => onRetry(document) }
@@ -186,7 +195,7 @@ export function DocumentRow({ document, citedAs, onUpload, onRetry, onRemove }: 
     <li
       className={cn(
         'flex min-h-11 gap-2.5 rounded-lg border bg-background px-3 py-2.5',
-        failed || cited ? 'items-start' : 'items-center',
+        failed || cited || confirming ? 'items-start' : 'items-center',
         failed && 'border-destructive-border',
         cited && 'border-[1.5px] border-highlight-border bg-highlight',
       )}
@@ -215,24 +224,100 @@ export function DocumentRow({ document, citedAs, onUpload, onRetry, onRemove }: 
                 {document.failureMessage}
               </span>
             )}
-            {(fixAction || onRemove) && (
+            {fixAction && (
               <div className="mt-0.5 flex flex-wrap gap-2">
-                {fixAction && (
-                  <Button variant="outline" size="sm" onClick={fixAction.run}>
-                    {fixAction.label}
-                  </Button>
-                )}
-                {onRemove && (
-                  <Button variant="ghost" size="sm" onClick={() => onRemove(document)}>
-                    Remove
-                  </Button>
-                )}
+                <Button variant="outline" size="sm" onClick={fixAction.run}>
+                  {fixAction.label}
+                </Button>
               </div>
             )}
           </>
         )}
+        {confirming && (
+          // DOM-30: neutral colors, deleting is not a failure; only a failed deletion is red.
+          <div className="mt-0.5 flex flex-col gap-2">
+            <span className="text-caption text-muted-foreground">Delete this document?</span>
+            {error && (
+              <span role="alert" className="text-caption leading-snug text-destructive">
+                {error}
+              </span>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" disabled={pending} onClick={() => void confirm()}>
+                {pending ? 'Deleting…' : 'Delete'}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={pending} onClick={cancel} ref={cancelButton}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
       <StatusChip status={document.status} />
+      {onDelete && !confirming && (
+        <Button
+          ref={trigger}
+          variant="ghost"
+          size="sm"
+          className="-mr-2 w-11 px-0"
+          aria-label={`Delete ${document.filename}`}
+          onClick={ask}
+        >
+          <Trash2 aria-hidden="true" strokeWidth={1.75} />
+        </Button>
+      )}
     </li>
   )
+}
+
+/** Where the in-row deletion is (DOM-30): not asked, asking (after a failure too), or sent. */
+type Step = { name: 'idle' } | { name: 'asking'; error: string | null } | { name: 'deleting' }
+
+/**
+ * The in-row confirmation of a deletion (DOM-30): ask, then Delete or Cancel. The row is not
+ * removed here: the parent drops it once the API confirms, and a failure is shown in the row.
+ */
+function useDeletion(
+  document: DocumentItem,
+  onDelete?: (document: DocumentItem) => Promise<string | null>,
+) {
+  const [step, setStep] = useState<Step>({ name: 'idle' })
+  const trigger = useRef<HTMLButtonElement>(null)
+  const cancelButton = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
+  const confirming = step.name !== 'idle'
+
+  // The trigger and the confirmation replace each other: keep the keyboard focus on the row.
+  useEffect(() => {
+    if (confirming) cancelButton.current?.focus()
+    else if (restoreFocus.current) {
+      restoreFocus.current = false
+      trigger.current?.focus()
+    }
+  }, [confirming])
+
+  const ask = () => setStep({ name: 'asking', error: null })
+
+  const cancel = () => {
+    restoreFocus.current = true
+    setStep({ name: 'idle' })
+  }
+
+  const confirm = async () => {
+    if (!onDelete) return
+    setStep({ name: 'deleting' })
+    const message = await onDelete(document)
+    setStep(message === null ? { name: 'idle' } : { name: 'asking', error: message })
+  }
+
+  return {
+    confirming,
+    pending: step.name === 'deleting',
+    error: step.name === 'asking' ? step.error : null,
+    trigger,
+    cancelButton,
+    ask,
+    cancel,
+    confirm,
+  }
 }

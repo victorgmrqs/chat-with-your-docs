@@ -141,7 +141,7 @@ def documents_client_for(postgres: PostgresContainer) -> Iterator[ClientFactory]
 
         def build(embeddings: EmbeddingPort | None = None, **overrides: Any) -> TestClient:
             settings = make_settings(
-                postgres.get_connection_url(), default_owner_id=owner_id, **overrides
+                postgres.get_connection_url(), **{"default_owner_id": owner_id, **overrides}
             )
             app = create_app(settings, embeddings or FakeEmbeddings(EMBEDDING_DIMENSIONS))
             return clients.enter_context(TestClient(app))

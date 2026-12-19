@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -22,7 +23,7 @@ from tests.factories import (
     make_ingestion,
     stored_chunks,
 )
-from tests.fakes import FakeEmbeddings, StalledParser
+from tests.fakes import DeletingEmbeddings, FakeEmbeddings, StalledParser
 
 pytestmark = pytest.mark.integration
 
@@ -98,10 +99,10 @@ async def test_list_for_owner_returns_only_the_owner_documents_newest_first(
 
 
 async def _indexed_input(
-    repository: PostgresDocumentRepository,
+    repository: PostgresDocumentRepository, **overrides: object
 ) -> tuple[Document, list[Chunk], list[list[float]]]:
     """A stored `indexing` document with two chunks (pages 1 and 2) and their embeddings."""
-    document, _ = await repository.create_or_get(make_document())
+    document, _ = await repository.create_or_get(make_document(**overrides))
     sections = [
         Section(text="Remote work requires prior manager approval.", page=1),
         Section(text="Coworking reimbursement is limited to US$ 250.", page=2),
@@ -273,3 +274,132 @@ async def test_ingestion_parse_timeout_ends_failed(repository: PostgresDocumentR
     assert stored.status is DocumentStatus.FAILED
     assert stored.failure_reason is FailureReason.PARSE_TIMEOUT
     assert stored.chunk_count == 0
+
+
+# DOM-30: deleting a document.
+
+
+async def _ready_document(repository: PostgresDocumentRepository, **overrides: object) -> Document:
+    document, chunks, embeddings = await _indexed_input(repository, **overrides)
+    await repository.store_chunks_and_mark_ready(document.id, chunks, embeddings)
+    return document
+
+
+async def test_delete_removes_the_document_and_its_chunks(
+    repository: PostgresDocumentRepository, engine: AsyncEngine
+) -> None:
+    document = await _ready_document(repository)
+    assert len(await stored_chunks(engine, document.id)) == 2
+
+    deleted = await repository.delete(document.owner_id, document.id)
+
+    assert deleted is True
+    assert await repository.get(document.owner_id, document.id) is None
+    assert await repository.list_for_owner(document.owner_id) == []
+    assert await stored_chunks(engine, document.id) == []
+
+
+@pytest.mark.parametrize("failed", [False, True], ids=["indexing", "failed"])
+async def test_delete_removes_a_document_that_is_not_ready(
+    repository: PostgresDocumentRepository, failed: bool
+) -> None:
+    document, _ = await repository.create_or_get(make_document())
+    if failed:
+        await repository.mark_failed(document.id, FailureReason.NO_EXTRACTABLE_TEXT)
+
+    assert await repository.delete(document.owner_id, document.id) is True
+    assert await repository.get(document.owner_id, document.id) is None
+
+
+async def test_delete_of_another_owner_document_changes_nothing(
+    repository: PostgresDocumentRepository, engine: AsyncEngine
+) -> None:
+    document = await _ready_document(repository)
+
+    deleted = await repository.delete(uuid.uuid4(), document.id)
+
+    assert deleted is False
+    stored = await repository.get(document.owner_id, document.id)
+    assert stored is not None
+    assert stored.status is DocumentStatus.READY
+    assert len(await stored_chunks(engine, document.id)) == 2
+
+
+async def test_delete_unknown_document_returns_false(
+    repository: PostgresDocumentRepository,
+) -> None:
+    assert await repository.delete(uuid.uuid4(), uuid.uuid4()) is False
+
+
+async def test_delete_keeps_the_other_documents_of_the_same_owner(
+    repository: PostgresDocumentRepository, engine: AsyncEngine
+) -> None:
+    owner = uuid.uuid4()
+    doomed = await _ready_document(repository, owner_id=owner, sha256="1" * 64)
+    kept = await _ready_document(repository, owner_id=owner, sha256="2" * 64)
+
+    await repository.delete(owner, doomed.id)
+
+    assert [d.id for d in await repository.list_for_owner(owner)] == [kept.id]
+    assert len(await stored_chunks(engine, kept.id)) == 2
+    assert await stored_chunks(engine, doomed.id) == []
+
+
+async def test_delete_allows_the_same_file_to_be_uploaded_again(
+    repository: PostgresDocumentRepository,
+) -> None:
+    first = await _ready_document(repository, sha256="3" * 64)
+    await repository.delete(first.owner_id, first.id)
+
+    again, created = await repository.create_or_get(
+        make_document(owner_id=first.owner_id, sha256="3" * 64)
+    )
+
+    assert created is True
+    assert again.id != first.id
+
+
+async def test_store_chunks_and_mark_ready_after_delete_stores_nothing(
+    repository: PostgresDocumentRepository, engine: AsyncEngine
+) -> None:
+    """DOM-02 + DOM-30: a job that lost its document raises and brings nothing back."""
+    document, chunks, embeddings = await _indexed_input(repository)
+    await repository.delete(document.owner_id, document.id)
+
+    with pytest.raises(DocumentNotIndexing):
+        await repository.store_chunks_and_mark_ready(document.id, chunks, embeddings)
+
+    assert await repository.get(document.owner_id, document.id) is None
+    assert await stored_chunks(engine, document.id) == []
+
+
+async def test_mark_failed_after_delete_does_not_bring_the_document_back(
+    repository: PostgresDocumentRepository,
+) -> None:
+    document, _ = await repository.create_or_get(make_document())
+    await repository.delete(document.owner_id, document.id)
+
+    await repository.mark_failed(document.id, FailureReason.INDEXING_FAILED)
+
+    assert await repository.get(document.owner_id, document.id) is None
+
+
+async def test_ingestion_delete_while_embedding_stores_nothing_and_records_no_failure(
+    repository: PostgresDocumentRepository,
+    engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """DOM-30: the user deletes mid-indexing; the job ends quietly and the document stays gone."""
+    owner = uuid.uuid4()
+    embeddings = DeletingEmbeddings(EMBEDDING_DIMENSIONS)
+    service = make_ingestion(repository, embeddings)
+    content = fixture_bytes("expense-policy.pdf")
+    result = await service.upload(owner, "expense-policy.pdf", content)
+    embeddings.on_embed = lambda: repository.delete(owner, result.document.id)
+
+    with caplog.at_level(logging.INFO):
+        await service.index(result.document, content)  # background job: must not raise
+
+    assert await repository.get(owner, result.document.id) is None
+    assert await stored_chunks(engine, result.document.id) == []
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []

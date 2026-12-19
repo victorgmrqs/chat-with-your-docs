@@ -27,6 +27,7 @@ from tests.factories import (
 from tests.fakes import (
     EMBEDDING_MODEL,
     EMBEDDING_TOKENS_PER_TEXT,
+    DeletingEmbeddings,
     FailingEmbeddings,
     FakeEmbeddings,
     FixedVectorSchema,
@@ -382,3 +383,95 @@ async def test_ingestion_log_without_price_or_usage_has_no_cost(
     [record] = [r for r in caplog.records if r.getMessage().startswith("Indexed document")]
     assert record.__dict__["embedding_tokens"] is None  # DOM-24: unknown, never 0
     assert record.__dict__["cost_usd"] is None
+
+
+# DOM-30: deleting a document.
+
+
+async def test_delete_removes_the_document_and_its_chunks() -> None:
+    repository = InMemoryDocumentRepository()
+    service = _service(repository)
+    ready = await _upload_and_index(service, "remote-work-policy.pdf")
+
+    await service.delete(OWNER, ready.id)
+
+    assert repository.documents == {}
+    assert repository.chunks == {}
+    assert await service.list_for_owner(OWNER) == []
+
+
+@pytest.mark.parametrize("filename", ["scanned-notice.pdf", "office-handbook.txt"])
+async def test_delete_removes_a_document_whatever_its_status(filename: str) -> None:
+    repository = InMemoryDocumentRepository()
+    service = _service(repository)
+    # The scanned PDF ends Failed; the text file ends Ready.
+    document = await _upload_and_index(service, filename)
+
+    await service.delete(OWNER, document.id)
+
+    assert repository.documents == {}
+
+
+async def test_delete_unknown_document_raises_not_found() -> None:
+    service = _service(InMemoryDocumentRepository())
+
+    with pytest.raises(DocumentNotFound):
+        await service.delete(OWNER, uuid.uuid4())
+
+
+async def test_delete_document_of_another_owner_raises_not_found_and_keeps_it() -> None:
+    repository = InMemoryDocumentRepository()
+    service = _service(repository)
+    ready = await _upload_and_index(service, "office-handbook.txt")
+
+    with pytest.raises(DocumentNotFound):
+        await service.delete(uuid.uuid4(), ready.id)
+
+    assert await service.get(OWNER, ready.id) == ready
+    assert len(repository.chunks[ready.id]) > 0
+
+
+async def test_delete_twice_raises_not_found_the_second_time() -> None:
+    service = _service(InMemoryDocumentRepository())
+    ready = await _upload_and_index(service, "office-handbook.txt")
+    await service.delete(OWNER, ready.id)
+
+    with pytest.raises(DocumentNotFound):
+        await service.delete(OWNER, ready.id)
+
+
+async def test_index_of_a_document_deleted_while_embedding_stores_nothing_and_does_not_fail(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """DOM-02 + DOM-30: the job finds no document to mark Ready, stops and records no failure."""
+    repository = InMemoryDocumentRepository()
+    content = fixture_bytes("office-handbook.txt")
+    embeddings = DeletingEmbeddings(EMBEDDING_DIMENSIONS)
+    service = _service(repository, embeddings)
+    result = await service.upload(OWNER, "office-handbook.txt", content)
+    embeddings.on_embed = lambda: service.delete(OWNER, result.document.id)
+
+    with caplog.at_level(logging.INFO):
+        await service.index(result.document, content)  # background job: must not raise
+
+    assert repository.documents == {}  # deleted by the user, not brought back by the job
+    assert repository.chunks == {}
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+@pytest.mark.parametrize(
+    "embeddings", [FakeEmbeddings(8), FailingEmbeddings()], ids=["would-succeed", "would-fail"]
+)
+async def test_index_of_a_document_deleted_before_the_job_runs_stores_and_records_nothing(
+    embeddings: EmbeddingPort,
+) -> None:
+    repository = InMemoryDocumentRepository()
+    service = _service(repository, embeddings)
+    content = fixture_bytes("office-handbook.txt")
+    result = await service.upload(OWNER, "office-handbook.txt", content)
+    await service.delete(OWNER, result.document.id)
+
+    await service.index(result.document, content)  # background job: must not raise
+
+    assert repository.documents == {}
+    assert repository.chunks == {}

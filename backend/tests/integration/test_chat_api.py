@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 
@@ -184,6 +185,48 @@ def test_chat_question_too_long(chat_client_for: ClientFactory) -> None:
 
 def test_chat_no_ready_documents(chat_client_for: ClientFactory) -> None:
     response = chat_client_for(upload=False).post("/chat", json={"question": "Anything?"})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "no_ready_documents"
+
+
+def _cite_everything(prompt: ChatPrompt) -> AnswerDraft:
+    labels = " ".join(f"Claim [{label}]." for label in prompt_sources(prompt))
+    return AnswerDraft(outcome="answered", answer=labels, closest_source_id=None)
+
+
+def _delete(client: TestClient, document_id: str) -> None:
+    assert client.delete(f"/documents/{document_id}").status_code == 204
+
+
+def _delete_by_filename(client: TestClient, filename: str) -> None:
+    [document] = [d for d in client.get("/documents").json() if d["filename"] == filename]
+    _delete(client, document["id"])
+
+
+def test_chat_never_cites_a_deleted_document(chat_client_for: ClientFactory) -> None:
+    """DOM-30: after the delete the document's chunks are neither retrieved nor cited."""
+    case = CASES["coworking_two_sources"]
+    client = chat_client_for(_cite_everything, _cite_everything)  # one reply per question
+    before = client.post("/chat", json={"question": case["question"]}).json()
+    deleted = case["expected_sources"][0]["filename"]
+    assert deleted in {s["filename"] for s in before["sources"]}
+
+    _delete_by_filename(client, deleted)
+
+    after = client.post("/chat", json={"question": case["question"]})
+    assert after.status_code == 200
+    assert deleted not in {s["filename"] for s in after.json()["sources"]}
+
+
+def test_chat_after_deleting_every_document_has_nothing_to_search(
+    chat_client_for: ClientFactory,
+) -> None:
+    client = chat_client_for(_cite_everything)
+    for document in client.get("/documents").json():
+        _delete(client, document["id"])
+
+    response = client.post("/chat", json={"question": "Anything?"})
 
     assert response.status_code == 409
     assert response.json()["code"] == "no_ready_documents"

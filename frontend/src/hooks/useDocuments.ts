@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { api, errorMessage, unwrap, type DocumentResponse } from '@/api/client'
+import { api, errorMessage, unwrap, unwrapEmpty, type DocumentResponse } from '@/api/client'
 import { toDocumentItem, type DocumentItem } from '@/lib/documents'
 
 /** DOM-19: how often the list is fetched again while a document is indexing. */
@@ -32,7 +32,7 @@ export function useDocuments(pollIntervalMs = POLL_INTERVAL_MS) {
   const [loaded, setLoaded] = useState(false)
   // Bumped after every fetch, so a failed fetch still schedules the next poll.
   const [fetches, setFetches] = useState(0)
-  // A list fetched before the latest local change (an upload) is stale and is dropped.
+  // A list fetched before the latest local change (an upload, a deletion) is stale and is dropped.
   const changes = useRef(0)
 
   // Written with .then callbacks: state is only set after the response, never during the effect.
@@ -66,6 +66,24 @@ export function useDocuments(pollIntervalMs = POLL_INTERVAL_MS) {
     setDocuments((current) => [item, ...current.filter((document) => document.id !== item.id)])
   }, [])
 
+  /**
+   * DOM-30: deletes a document. It leaves the list only once the API confirms (DOM-19).
+   * Resolves `null` when deleted, or the message to show when it failed (the list stays as is).
+   */
+  const remove = useCallback(async (id: string): Promise<string | null> => {
+    try {
+      await unwrapEmpty(
+        api.DELETE('/documents/{document_id}', { params: { path: { document_id: id } } }),
+      )
+    } catch (error) {
+      return errorMessage(error)
+    }
+    // DOM-19: a list fetched before this answer could bring the document back; it is dropped.
+    changes.current += 1
+    setDocuments((current) => current.filter((document) => document.id !== id))
+    return null
+  }, [])
+
   useEffect(() => {
     void refresh()
   }, [refresh])
@@ -79,5 +97,5 @@ export function useDocuments(pollIntervalMs = POLL_INTERVAL_MS) {
 
   const listState: ListState = loaded ? 'loaded' : loadError ? 'unavailable' : 'loading'
 
-  return { documents, listState, loadError, refresh, upsert }
+  return { documents, listState, loadError, refresh, upsert, remove }
 }

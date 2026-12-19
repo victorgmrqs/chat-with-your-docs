@@ -1,11 +1,12 @@
 // Real timers with a short interval: under faked setTimeout the MSW/undici request pipeline
 // stalls after the first poll, so fake time would test the harness, not the hook.
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { documentResponse } from '@/mocks/data'
 import { mockDb } from '@/mocks/db'
-import { documentsUnavailable } from '@/mocks/handlers/documents'
+import { deleteUnavailable, documentsUnavailable } from '@/mocks/handlers/documents'
 import { server } from '@/mocks/server'
 
 import { useDocuments } from './useDocuments'
@@ -67,5 +68,90 @@ describe('useDocuments', () => {
     mockDb.finishIndexing()
     await waitFor(() => expect(result.current.documents[0].status).toBe('ready'))
     expect(result.current.loadError).toBeNull()
+  })
+  describe('remove (DOM-30)', () => {
+    it('drops the document only after the API confirms the deletion (DOM-19)', async () => {
+      const document = documentResponse()
+      mockDb.seed(document)
+      let confirm!: () => void
+      const gate = new Promise<void>((resolve) => (confirm = resolve))
+      server.use(
+        http.delete(
+          '/api/documents/:id',
+          async () => {
+            await gate
+            return new HttpResponse(null, { status: 204 })
+          },
+          { once: true },
+        ),
+      )
+      const { result } = renderHook(() => useDocuments(INTERVAL_MS))
+      await waitFor(() => expect(result.current.documents).toHaveLength(1))
+
+      let deletion!: Promise<string | null>
+      act(() => {
+        deletion = result.current.remove(document.id)
+      })
+      await pause(INTERVAL_MS)
+      expect(result.current.documents).toHaveLength(1) // the API has not answered yet
+
+      confirm()
+      await act(() => deletion)
+
+      expect(result.current.documents).toEqual([])
+    })
+
+    it('deletes the document in the API', async () => {
+      const [keep, doomed] = [documentResponse(), documentResponse({ filename: 'Old_Policy.pdf' })]
+      mockDb.seed(keep, doomed)
+      const { result } = renderHook(() => useDocuments(INTERVAL_MS))
+      await waitFor(() => expect(result.current.documents).toHaveLength(2))
+
+      await act(() => result.current.remove(doomed.id))
+
+      expect(result.current.documents.map((d) => d.id)).toEqual([keep.id])
+      expect(mockDb.list().map((d) => d.id)).toEqual([keep.id])
+    })
+
+    it('keeps the document and resolves with the backend message when the API fails', async () => {
+      const document = documentResponse()
+      mockDb.seed(document)
+      server.use(deleteUnavailable())
+      const { result } = renderHook(() => useDocuments(INTERVAL_MS))
+      await waitFor(() => expect(result.current.documents).toHaveLength(1))
+
+      await expect(result.current.remove(document.id)).resolves.toBe('Database unavailable.')
+
+      expect(result.current.documents).toHaveLength(1)
+    })
+
+    it('discards a list fetched before the deletion and fetches again (DOM-19)', async () => {
+      const document = documentResponse()
+      mockDb.seed(document)
+      const { result } = renderHook(() => useDocuments(INTERVAL_MS))
+      await waitFor(() => expect(result.current.documents).toHaveLength(1))
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      // This fetch starts before the deletion and answers after it, still listing the document.
+      server.use(
+        http.get(
+          '/api/documents',
+          async () => {
+            await gate
+            return HttpResponse.json([document])
+          },
+          { once: true },
+        ),
+      )
+      const before = listRequests
+      act(() => void result.current.refresh())
+      await waitFor(() => expect(listRequests).toBe(before + 1))
+
+      await act(() => result.current.remove(document.id))
+      release()
+
+      await waitFor(() => expect(listRequests).toBeGreaterThanOrEqual(before + 2)) // fetched again
+      expect(result.current.documents).toEqual([])
+    })
   })
 })

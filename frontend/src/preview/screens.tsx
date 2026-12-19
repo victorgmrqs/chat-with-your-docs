@@ -23,6 +23,7 @@ import {
 } from './fixtures'
 
 const noop = () => {}
+const asyncNoop = () => Promise.resolve(null)
 
 export function Screen({
   documents,
@@ -44,7 +45,7 @@ export function Screen({
           citations={citations}
           onUpload={noop}
           onRetry={noop}
-          onRemove={noop}
+          onDelete={asyncNoop}
         />
       }
     >
@@ -88,7 +89,7 @@ export function ComponentStates() {
                 document={document}
                 onUpload={noop}
                 onRetry={noop}
-                onRemove={noop}
+                onDelete={asyncNoop}
               />
             ))}
           </ul>
