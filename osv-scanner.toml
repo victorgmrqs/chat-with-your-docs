@@ -1,4 +1,31 @@
 # Reviewed advisories the `dependency audit` CI job accepts (CWYD-24). Format and rules
 # (reason + ignoreUntil at most 90 days, enforced by scripts/check-audit-ignores.py):
 # docs/development.md § "CI and images" → "Accepting a reviewed advisory".
-# No advisory is accepted at the moment.
+#
+# CWYD-63: orjson 3.13.0 is the latest release and has no fixed version. It is only transitive
+# (langchain-core -> langsmith -> orjson); the app imports neither. langsmith uses orjson to
+# (de)serialize the run payloads it sends to LangSmith, and LangSmith tracing is off (no
+# LANGSMITH_* / LANGCHAIN_TRACING variable in .env.example, Compose or docs), so no request body,
+# upload or chunk text reaches it. If tracing is ever enabled, run payloads go through
+# orjson.dumps: review these entries first. Ends when a fixed orjson release exists (Dependabot
+# opens the bump; remove the four entries in that PR).
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4403"
+ignoreUntil = 2027-02-16
+reason = "orjson 3.13.0 (latest, unfixed): orjson.loads hash collision can substitute one JSON object key for another. Not reachable: orjson is only used by langsmith, whose tracing is off, and the app never calls orjson; revisit when a fixed orjson release exists (CWYD-63)."
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4404"
+ignoreUntil = 2027-02-16
+reason = "orjson 3.13.0 (latest, unfixed): orjson.dumps heap buffer overflow on strings followed by numbers. Not reachable: orjson is only used by langsmith, whose tracing is off, and the app never calls orjson; revisit when a fixed orjson release exists (CWYD-63)."
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4405"
+ignoreUntil = 2027-02-16
+reason = "orjson 3.13.0 (latest, unfixed): orjson.loads use-after-free on a released memoryview. Not reachable: orjson is only used by langsmith, whose tracing is off, and the app never calls orjson; revisit when a fixed orjson release exists (CWYD-63)."
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4406"
+ignoreUntil = 2027-02-16
+reason = "orjson 3.13.0 (latest, unfixed): orjson.dumps heap buffer overflow when closing nested arrays. Not reachable: orjson is only used by langsmith, whose tracing is off, and the app never calls orjson; revisit when a fixed orjson release exists (CWYD-63)."
