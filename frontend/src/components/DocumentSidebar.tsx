@@ -1,7 +1,6 @@
 import { File, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-
 import { BrandMark } from '@/components/BrandMark'
 import { Eyebrow } from '@/components/Eyebrow'
 import { StatusChip } from '@/components/StatusChip'

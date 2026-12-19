@@ -64,7 +64,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Document
-         * @description Delete a document and its chunks, whatever its status(DOM-30)
+         * @description Delete a document and its chunks, whatever its status (DOM-30).
          */
         delete: operations["delete_document_documents__document_id__delete"];
         options?: never;

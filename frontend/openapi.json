@@ -660,7 +660,7 @@
     },
     "/documents/{document_id}": {
       "delete": {
-        "description": "Delete a document and its chunks, whatever its status(DOM-30)",
+        "description": "Delete a document and its chunks, whatever its status (DOM-30).",
         "operationId": "delete_document_documents__document_id__delete",
         "parameters": [
           {
