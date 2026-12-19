@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { api, errorMessage, unwrap, unwrapEmpty, type DocumentResponse } from '@/api/client'
+import { api, ApiError, errorMessage, unwrap, unwrapEmpty, type DocumentResponse } from '@/api/client'
 import { toDocumentItem, type DocumentItem } from '@/lib/documents'
 
 /** DOM-19: how often the list is fetched again while a document is indexing. */
@@ -51,6 +51,8 @@ export function useDocuments(pollIntervalMs = POLL_INTERVAL_MS) {
           setFetches((count) => count + 1)
         },
         (error: unknown) => {
+          // A request older than a local change says nothing about the list now: fetch again.
+          if (startedAt !== changes.current) return load()
           setLoadError(errorMessage(error))
           setFetches((count) => count + 1)
         },
@@ -76,7 +78,8 @@ export function useDocuments(pollIntervalMs = POLL_INTERVAL_MS) {
         api.DELETE('/documents/{document_id}', { params: { path: { document_id: id } } }),
       )
     } catch (error) {
-      return errorMessage(error)
+      // 404: already gone (e.g. an earlier DELETE whose answer was lost), so the row can leave.
+      if (!(error instanceof ApiError && error.status === 404)) return errorMessage(error)
     }
     // DOM-19: a list fetched before this answer could bring the document back; it is dropped.
     changes.current += 1

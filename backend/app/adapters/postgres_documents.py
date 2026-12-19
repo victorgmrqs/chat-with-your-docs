@@ -95,10 +95,14 @@ class PostgresDocumentRepository:
             _documents.c.sha256 == document.sha256,
         )
         async with database_connection(self._engine, transaction=True) as connection:
-            inserted = (await connection.execute(insert)).mappings().one_or_none()
-            if inserted is not None:
-                return _to_document(inserted), True
-            return _to_document((await connection.execute(existing)).mappings().one()), False
+            while True:
+                inserted = (await connection.execute(insert)).mappings().one_or_none()
+                if inserted is not None:
+                    return _to_document(inserted), True
+                row = (await connection.execute(existing)).mappings().one_or_none()
+                if row is not None:
+                    return _to_document(row), False
+                # DOM-30: the duplicate was deleted between the two statements; insert again.
 
     async def get(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> Document | None:
         """DOM-06: another owner's document is indistinguishable from a missing one."""

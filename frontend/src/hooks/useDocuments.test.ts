@@ -125,6 +125,18 @@ describe('useDocuments', () => {
       expect(result.current.documents).toHaveLength(1)
     })
 
+    it('treats a 404 as already deleted: the row leaves (an earlier answer was lost)', async () => {
+      const document = documentResponse()
+      mockDb.seed(document)
+      const { result } = renderHook(() => useDocuments(INTERVAL_MS))
+      await waitFor(() => expect(result.current.documents).toHaveLength(1))
+      mockDb.remove(document.id) // gone in the API, still listed here
+
+      await expect(result.current.remove(document.id)).resolves.toBeNull()
+
+      await waitFor(() => expect(result.current.documents).toEqual([]))
+    })
+
     it('discards a list fetched before the deletion and fetches again (DOM-19)', async () => {
       const document = documentResponse()
       mockDb.seed(document)

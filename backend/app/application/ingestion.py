@@ -154,7 +154,9 @@ class IngestionService:
         return UploadResult(document, needs_indexing=False)
 
     async def index(self, document: Document, content: bytes) -> None:
-        """Background job: parse, split, embed and store. Always ends Ready or Failed (DOM-02).
+        """Background job: parse, split, embed and store (DOM-02).
+
+        Ends Ready or Failed, or quietly when the document was deleted meanwhile (DOM-30).
 
         One trace per run (`ingest.document`), found by `app.document.id` (DOM-23).
         """
