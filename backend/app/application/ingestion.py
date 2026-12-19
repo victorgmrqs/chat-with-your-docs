@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from app.application import telemetry as t
 from app.application.ports import (
+    DocumentNotIndexing,
     DocumentParser,
     DocumentRepository,
     EmbeddingMisconfigured,
@@ -153,7 +154,9 @@ class IngestionService:
         return UploadResult(document, needs_indexing=False)
 
     async def index(self, document: Document, content: bytes) -> None:
-        """Background job: parse, split, embed and store. Always ends Ready or Failed (DOM-02).
+        """Background job: parse, split, embed and store (DOM-02).
+
+        Ends Ready or Failed, or quietly when the document was deleted meanwhile (DOM-30).
 
         One trace per run (`ingest.document`), found by `app.document.id` (DOM-23).
         """
@@ -165,7 +168,10 @@ class IngestionService:
                 t.DOCUMENT_BYTES: len(content),
             },
         ) as span:
-            reason = await self._index(document, content)
+            try:
+                reason = await self._index(document, content)
+            except DocumentNotIndexing:
+                return
             if reason is None:
                 span.set_attribute(t.DOCUMENT_STATUS, DocumentStatus.READY.value)
                 return
@@ -222,6 +228,8 @@ class IngestionService:
             )
             t.mark_failed(t.current_span(), exc)
             return FailureReason.PROVIDER_MISCONFIGURED
+        except DocumentNotIndexing:
+            raise  # DOM-30: deleted mid-job, not a failure; `index` ends the job quietly
         except Exception as exc:
             # DOM-03: anything else (provider or storage) is transient. Log the type only:
             # driver errors can carry statement parameters, i.e. chunk text.
@@ -247,6 +255,14 @@ class IngestionService:
 
     async def list_for_owner(self, owner_id: uuid.UUID) -> list[Document]:
         return await self._repository.list_for_owner(owner_id)
+
+    async def delete(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        """DOM-30: delete the owner's document and its chunks, whatever its status.
+
+        A job still indexing it finds no document to mark Ready or Failed and stops (DOM-02).
+        """
+        if not await self._repository.delete(owner_id, document_id):
+            raise DocumentNotFound
 
     async def recover_interrupted(self) -> int:
         """DOM-03: run once at startup; jobs do not survive a restart (single API process)."""

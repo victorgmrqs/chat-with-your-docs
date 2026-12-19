@@ -125,6 +125,44 @@ GET {{api}}/documents
 ### Unknown id: 404 {"code":"document_not_found","detail":"Document not found."}
 GET {{api}}/documents/00000000-0000-0000-0000-0000000000ff
 
+### Delete a document (CWYD-33, DOM-30): upload, wait for `ready`, then delete it.
+# @name doomed
+POST {{api}}/documents
+Content-Type: multipart/form-data; boundary=cwyd
+
+--cwyd
+Content-Disposition: form-data; name="file"; filename="office-handbook.txt"
+Content-Type: text/plain
+
+< ./backend/tests/fixtures/documents/office-handbook.txt
+--cwyd--
+
+### Delete: 204 with no body. The document and its chunks are gone in one transaction, so it is
+# no longer retrieved or cited. Works in any status, including a document still `indexing`
+# (its job then stops without recording a failure).
+DELETE {{api}}/documents/{{doomed.response.body.id}}
+
+### After the delete the document is gone: 404 {"code":"document_not_found","detail":"Document not found."}
+GET {{api}}/documents/{{doomed.response.body.id}}
+
+### Delete again: 404 {"code":"document_not_found", ...}, the same answer as an unknown id
+# (and as another owner's document: no existence leak, DOM-06).
+DELETE {{api}}/documents/{{doomed.response.body.id}}
+
+### Delete an unknown id: 404 {"code":"document_not_found","detail":"Document not found."}
+DELETE {{api}}/documents/00000000-0000-0000-0000-0000000000ff
+
+### Upload the same file again after deleting it: 202, a new document (not the DOM-04 duplicate)
+POST {{api}}/documents
+Content-Type: multipart/form-data; boundary=cwyd
+
+--cwyd
+Content-Disposition: form-data; name="file"; filename="office-handbook.txt"
+Content-Type: text/plain
+
+< ./backend/tests/fixtures/documents/office-handbook.txt
+--cwyd--
+
 ### Through the frontend's nginx proxy (/api stripped): 202
 POST {{web}}/documents
 Content-Type: multipart/form-data; boundary=cwyd

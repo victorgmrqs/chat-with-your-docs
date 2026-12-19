@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -63,18 +63,15 @@ describe('DocumentSidebar', () => {
 
   it('offers another upload for a permanent failure', async () => {
     const onUpload = vi.fn()
-    const onRemove = vi.fn()
     const user = userEvent.setup()
-    render(<DocumentSidebar documents={[scanned]} onUpload={onUpload} onRetry={vi.fn()} onRemove={onRemove} />)
+    render(<DocumentSidebar documents={[scanned]} onUpload={onUpload} onRetry={vi.fn()} />)
 
     const failed = row(scanned.filename)
     expect(within(failed).getByText('No selectable text was found.')).toBeInTheDocument()
     expect(within(failed).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
     await user.click(within(failed).getByRole('button', { name: 'Upload another file' }))
-    await user.click(within(failed).getByRole('button', { name: 'Remove' }))
 
     expect(onUpload).toHaveBeenCalledOnce()
-    expect(onRemove).toHaveBeenCalledWith(scanned)
   })
 
   it('offers Retry for a transient failure', async () => {
@@ -119,5 +116,115 @@ describe('DocumentSidebar', () => {
     const alert = screen.getByRole('alert')
     expect(alert).toHaveTextContent("Q3_Notes.docx wasn't added")
     expect(alert).toHaveTextContent('.docx is not supported.')
+  })
+})
+
+describe('DocumentSidebar delete (DOM-30)', () => {
+  const trigger = (document: DocumentItem) =>
+    within(row(document.filename)).getByRole('button', { name: `Delete ${document.filename}` })
+  const confirmation = (document: DocumentItem) =>
+    within(row(document.filename)).queryByText('Delete this document?')
+
+  it.each([
+    ['ready', ready],
+    ['indexing', indexing],
+    ['failed', scanned],
+  ])('offers Delete for a %s document', (_status, document) => {
+    render(<DocumentSidebar documents={[document]} onDelete={vi.fn()} />)
+
+    expect(trigger(document)).toBeEnabled()
+  })
+
+  it('has no Delete without a callback for it', () => {
+    render(<DocumentSidebar documents={[ready]} />)
+
+    expect(screen.queryByRole('button', { name: /^Delete/ })).not.toBeInTheDocument()
+  })
+
+  it('asks inside the row and deletes only after the confirmation', async () => {
+    const onDelete = vi.fn().mockResolvedValue(null)
+    const user = userEvent.setup()
+    render(<DocumentSidebar documents={[ready, indexing]} onDelete={onDelete} />)
+
+    await user.click(trigger(ready))
+
+    expect(confirmation(ready)).toBeInTheDocument()
+    expect(confirmation(indexing)).not.toBeInTheDocument() // the other row is untouched
+    expect(onDelete).not.toHaveBeenCalled()
+
+    await user.click(within(row(ready.filename)).getByRole('button', { name: 'Delete' }))
+
+    expect(onDelete).toHaveBeenCalledOnce()
+    expect(onDelete).toHaveBeenCalledWith(ready)
+  })
+
+  it('Cancel closes the confirmation and deletes nothing', async () => {
+    const onDelete = vi.fn()
+    const user = userEvent.setup()
+    render(<DocumentSidebar documents={[ready]} onDelete={onDelete} />)
+    await user.click(trigger(ready))
+
+    await user.click(within(row(ready.filename)).getByRole('button', { name: 'Cancel' }))
+
+    expect(confirmation(ready)).not.toBeInTheDocument()
+    expect(trigger(ready)).toBeInTheDocument()
+    expect(onDelete).not.toHaveBeenCalled()
+  })
+
+  it('keeps the row, locked, while the deletion is pending', async () => {
+    let finish!: () => void
+    const onDelete = vi.fn(() => new Promise<string | null>((resolve) => (finish = () => resolve(null))))
+    const user = userEvent.setup()
+    render(<DocumentSidebar documents={[ready]} onDelete={onDelete} />)
+    await user.click(trigger(ready))
+
+    await user.click(within(row(ready.filename)).getByRole('button', { name: 'Delete' }))
+
+    const pending = row(ready.filename)
+    expect(within(pending).getByRole('button', { name: 'Deleting…' })).toBeDisabled()
+    expect(within(pending).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    finish() // a test never leaves a request pending
+    await waitFor(() => expect(onDelete).toHaveBeenCalledOnce())
+  })
+
+  it("keeps the row and shows the backend's message when the deletion fails", async () => {
+    const onDelete = vi.fn().mockResolvedValue('Database unavailable.')
+    const user = userEvent.setup()
+    render(<DocumentSidebar documents={[ready]} onDelete={onDelete} />)
+    await user.click(trigger(ready))
+
+    await user.click(within(row(ready.filename)).getByRole('button', { name: 'Delete' }))
+
+    const failed = row(ready.filename)
+    expect(await within(failed).findByRole('alert')).toHaveTextContent('Database unavailable.')
+    expect(within(failed).getByRole('button', { name: 'Delete' })).toBeEnabled()
+    expect(within(failed).getByRole('button', { name: 'Cancel' })).toBeEnabled()
+  })
+
+  it('clears the message when the deletion is tried again', async () => {
+    const onDelete = vi.fn().mockResolvedValueOnce('Database unavailable.').mockResolvedValue(null)
+    const user = userEvent.setup()
+    render(<DocumentSidebar documents={[ready]} onDelete={onDelete} />)
+    await user.click(trigger(ready))
+    await user.click(within(row(ready.filename)).getByRole('button', { name: 'Delete' }))
+    await within(row(ready.filename)).findByRole('alert')
+
+    await user.click(within(row(ready.filename)).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(within(row(ready.filename)).queryByRole('alert')).not.toBeInTheDocument())
+  })
+
+  it('forgets an earlier error when the confirmation is cancelled', async () => {
+    const onDelete = vi.fn().mockResolvedValue('Database unavailable.')
+    const user = userEvent.setup()
+    render(<DocumentSidebar documents={[ready]} onDelete={onDelete} />)
+    await user.click(trigger(ready))
+    await user.click(within(row(ready.filename)).getByRole('button', { name: 'Delete' }))
+    await within(row(ready.filename)).findByRole('alert')
+
+    await user.click(within(row(ready.filename)).getByRole('button', { name: 'Cancel' }))
+
+    expect(within(row(ready.filename)).queryByRole('alert')).not.toBeInTheDocument()
   })
 })

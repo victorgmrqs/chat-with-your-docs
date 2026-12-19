@@ -21,6 +21,8 @@ export const MESSAGES = {
   unsupportedType: (extension: string) =>
     `${extension} is not supported. Upload a .pdf with selectable text, a .md or a .txt file.`,
   emptyFile: 'The file is empty. Upload a .pdf with selectable text, a .md or a .txt file.',
+  documentNotFound: 'Document not found.',
+  databaseUnavailable: 'Database unavailable.',
   emptyQuestion: 'The question is empty. Type a question about your documents.',
   noReadyDocuments: 'No document is ready yet. Upload a document and wait until it is Ready.',
   insufficientEvidence:

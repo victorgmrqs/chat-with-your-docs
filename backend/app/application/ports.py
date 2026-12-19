@@ -126,6 +126,13 @@ class DocumentRepository(Protocol):
 
     async def list_for_owner(self, owner_id: uuid.UUID) -> list[Document]: ...
 
+    async def delete(self, owner_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+        """DOM-30: remove the owner's document and all its chunks in one transaction.
+
+        False when the owner has no such document (unknown id or another owner's).
+        """
+        ...
+
     async def mark_indexing(self, document_id: uuid.UUID) -> Document | None:
         """DOM-04: a retryable failure → `indexing`; None if not in that state (lost a race)."""
         ...
